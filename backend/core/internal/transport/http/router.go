@@ -9,7 +9,9 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-func NewRouter(logger *slog.Logger, handler openapi.ServerInterface) http.Handler {
+const apiBasePath = "/api/v1"
+
+func NewRouter(logger *slog.Logger, handler openapi.ServerInterface, middlewares ...openapi.MiddlewareFunc) http.Handler {
 	router := chi.NewRouter()
 	router.Use(requestIDMiddleware)
 	router.Use(accessLogMiddleware(logger))
@@ -17,7 +19,11 @@ func NewRouter(logger *slog.Logger, handler openapi.ServerInterface) http.Handle
 
 	router.Get("/health", healthHandler)
 
-	return openapi.HandlerFromMuxWithBaseURL(handler, router, "/api/v1")
+	return openapi.HandlerWithOptions(handler, openapi.ChiServerOptions{
+		BaseURL:     apiBasePath,
+		BaseRouter:  router,
+		Middlewares: middlewares,
+	})
 }
 
 func healthHandler(w http.ResponseWriter, _ *http.Request) {
