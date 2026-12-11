@@ -7,6 +7,7 @@ tool github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen
 require (
 	github.com/getkin/kin-openapi v0.135.0
 	github.com/go-chi/chi/v5 v5.2.3
+	github.com/lib/pq v1.12.3
 	github.com/oapi-codegen/runtime v1.4.0
 )
 

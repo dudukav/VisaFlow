@@ -2,10 +2,13 @@ GO_MODULE_DIR := backend/core
 OPENAPI_CONFIG := ../../api/codegen/oapi-codegen.yaml
 OPENAPI_SPEC := ../../api/openapi.yaml
 
-.PHONY: run generate generate-openapi
+.PHONY: run migrate generate generate-openapi
 
 run:
 	go -C $(GO_MODULE_DIR) run ./cmd/api
+
+migrate:
+	go -C $(GO_MODULE_DIR) run ./cmd/migrate
 
 generate: generate-openapi
 

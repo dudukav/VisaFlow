@@ -13,7 +13,7 @@ type DBConfig struct {
 func LoadDBConfig() (DBConfig, error) {
 	rawURL := getEnv(
 		"DATABASE_URL",
-		"postgres://postgres:postgres@localhost:5432/threat?sslmode=disable",
+		"postgres://visaflow:visaflow@127.0.0.1:5433/visaflow?sslmode=disable",
 	)
 
 	parsedURL, err := url.Parse(rawURL)
