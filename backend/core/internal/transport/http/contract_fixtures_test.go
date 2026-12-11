@@ -3,12 +3,16 @@ package http
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"testing"
 
 	openapi "visaflow/backend/core/internal/transport/http/generated"
+
+	"github.com/getkin/kin-openapi/openapi3"
 )
 
 const syntheticDocumentID = "11111111-1111-4111-8111-111111111111"
@@ -16,6 +20,108 @@ const syntheticDocumentID = "11111111-1111-4111-8111-111111111111"
 type fixtureEnvelope[T any] struct {
 	Summary string `json:"summary"`
 	Value   T      `json:"value"`
+}
+
+func TestMVP1OpenAPIExamplesAndFixtures(t *testing.T) {
+	spec, err := openapi.GetSwagger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := spec.Validate(t.Context()); err != nil {
+		t.Fatalf("validate embedded public OpenAPI: %v", err)
+	}
+
+	authFixtures := readJSON[map[string]any](t, repositoryPath(t, "frontend/src/mocks/auth-fixtures.json"))
+	for key, example := range map[string]string{
+		"request": "LocalMockAuthRequest", "session": "SyntheticAuthSession", "unauthorized": "UnauthorizedProblem",
+	} {
+		if !reflect.DeepEqual(authFixtures[key], spec.Components.Examples[example].Value.Value) {
+			t.Errorf("mock auth fixture %q differs from OpenAPI example %q", key, example)
+		}
+	}
+
+	for schema, file := range map[string]string{
+		"ExtractedFieldsDraft": "extracted-fields.example.json",
+		"CheckResult":          "checks.example.json",
+		"Problem":              "consent-required.example.json",
+	} {
+		fixture := loadFixture[any](t, file)
+		if err := spec.Components.Schemas[schema].Value.VisitJSON(fixture.Value); err != nil {
+			t.Errorf("fixture %s does not match %s: %v", file, schema, err)
+		}
+	}
+
+	consent := spec.Paths.Find("/applications/{applicationId}/documents/upload-requests").Post.
+		Responses.Status(409).Value.Content["application/problem+json"].Examples["consentRequired"].Value.Value
+	if !reflect.DeepEqual(consent, loadFixture[any](t, "consent-required.example.json").Value) {
+		t.Error("upload error example differs from the consent fixture")
+	}
+}
+
+func TestMVP1ProcessorContract(t *testing.T) {
+	spec, err := openapi3.NewLoader().LoadFromFile(repositoryPath(t, "api/processor/openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := spec.Validate(t.Context()); err != nil {
+		t.Fatalf("validate processor DTOs: %v", err)
+	}
+
+	job := spec.Components.Schemas["ProcessingJob"].Value
+	callback := spec.Components.Schemas["ProcessingCallback"].Value
+	jobExample := job.Example.(map[string]any)
+	callbackExample := callback.Example.(map[string]any)
+	for _, field := range []string{"version", "jobId", "documentId"} {
+		if jobExample[field] != callbackExample[field] {
+			t.Errorf("job and callback have different %s", field)
+		}
+	}
+	if jobExample["documentId"] != syntheticDocumentID {
+		t.Error("job example does not identify the synthetic passport fixture")
+	}
+	passport, err := os.Stat(fixturePath(t, "passport.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobExample["sizeBytes"] != float64(passport.Size()) {
+		t.Errorf("job sizeBytes = %v, want %d", jobExample["sizeBytes"], passport.Size())
+	}
+	result := callbackExample["result"].(map[string]any)
+	fields := make(map[string]string)
+	for _, item := range result["fields"].([]any) {
+		field := item.(map[string]any)
+		fields[field["key"].(string)] = field["value"].(string)
+	}
+	if want := loadJSON[map[string]string](t, "expected-fields.json"); !reflect.DeepEqual(fields, want) {
+		t.Errorf("processor output fields = %v, want %v", fields, want)
+	}
+
+	jobWithURL := maps.Clone(jobExample)
+	jobWithURL["objectKey"] = "https://example.invalid/passport.pdf"
+	if err := job.VisitJSON(jobWithURL); err == nil {
+		t.Error("job accepts an absolute URL in place of its object key")
+	}
+
+	for _, tc := range []struct {
+		name   string
+		result map[string]any
+		valid  bool
+	}{
+		{"started", map[string]any{"status": "started"}, true},
+		{"rejected", map[string]any{"status": "rejected", "rejectionCode": "corrupt_pdf"}, true},
+		{"failed", map[string]any{"status": "failed", "failureCode": "timeout"}, true},
+		{"wrong code", map[string]any{"status": "failed", "rejectionCode": "corrupt_pdf"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := map[string]any{
+				"version": callbackExample["version"], "jobId": callbackExample["jobId"],
+				"documentId": callbackExample["documentId"], "result": tc.result,
+			}
+			if err := callback.VisitJSON(payload); (err == nil) != tc.valid {
+				t.Errorf("callback schema validation error = %v, want valid = %t", err, tc.valid)
+			}
+		})
+	}
 }
 
 func TestMVP1PassportFixturesMatchGeneratedContract(t *testing.T) {
@@ -123,10 +229,14 @@ func loadFixture[T any](t *testing.T, name string) fixtureEnvelope[T] {
 
 func loadJSON[T any](t *testing.T, name string) T {
 	t.Helper()
+	return readJSON[T](t, fixturePath(t, name))
+}
 
-	file, err := os.Open(fixturePath(t, name))
+func readJSON[T any](t *testing.T, filename string) T {
+	t.Helper()
+	file, err := os.Open(filename)
 	if err != nil {
-		t.Fatalf("open fixture %s: %v", name, err)
+		t.Fatalf("open fixture %s: %v", filename, err)
 	}
 	defer file.Close()
 
@@ -135,21 +245,25 @@ func loadJSON[T any](t *testing.T, name string) T {
 
 	var value T
 	if err := decoder.Decode(&value); err != nil {
-		t.Fatalf("decode fixture %s: %v", name, err)
+		t.Fatalf("decode fixture %s: %v", filename, err)
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		t.Fatalf("fixture %s has trailing JSON data", name)
+		t.Fatalf("fixture %s has trailing JSON data", filename)
 	}
 	return value
 }
 
 func fixturePath(t *testing.T, name string) string {
 	t.Helper()
+	return repositoryPath(t, filepath.Join("api", "fixtures", "mvp1", "passport", name))
+}
 
+func repositoryPath(t *testing.T, name string) string {
+	t.Helper()
 	_, currentFile, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("resolve contract test path")
 	}
 	repositoryRoot := filepath.Clean(filepath.Join(filepath.Dir(currentFile), "..", "..", "..", "..", ".."))
-	return filepath.Join(repositoryRoot, "api", "fixtures", "mvp1", "passport", name)
+	return filepath.Join(repositoryRoot, name)
 }

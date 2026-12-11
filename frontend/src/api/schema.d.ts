@@ -476,6 +476,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/applications/{applicationId}/official-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Returns the verified appointment link for an accessible application. */
+        get: operations["getOfficialAppointmentLink"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/plans": {
         parameters: {
             query?: never;
@@ -682,7 +699,23 @@ export interface components {
             accessMode?: components["schemas"]["AccessMode"];
             organizerConsentAttested?: boolean;
         };
-        Application: components["schemas"]["CreateApplicationInput"] & {
+        Application: {
+            /** @enum {string} */
+            country: "IT";
+            /** @enum {string} */
+            visaType: "tourist";
+            /** Format: date */
+            tripStartsOn: string;
+            /** Format: date */
+            tripEndsOn: string;
+            submissionCityCode: string;
+            /** Format: date */
+            applicantDateOfBirth: string;
+            employmentStatus: components["schemas"]["EmploymentStatus"];
+            accessMode: components["schemas"]["AccessMode"];
+            /** @description Required for organizer_only when other adults are added */
+            organizerConsentAttested?: boolean;
+        } & {
             id: components["schemas"]["Uuid"];
             ownerId: components["schemas"]["Uuid"];
             status: components["schemas"]["ApplicationStatus"];
@@ -754,7 +787,13 @@ export interface components {
             relationship?: components["schemas"]["Relationship"];
             identityProfile?: components["schemas"]["IdentityProfile"];
         };
-        Member: components["schemas"]["CreateMemberInput"] & {
+        Member: {
+            displayName: string;
+            /** Format: date */
+            dateOfBirth: string;
+            relationship: components["schemas"]["Relationship"];
+            identityProfile?: components["schemas"]["IdentityProfile"];
+        } & {
             id: components["schemas"]["Uuid"];
             profileStatus: components["schemas"]["ProfileStatus"];
             /** @enum {string} */
@@ -852,7 +891,10 @@ export interface components {
             calculationStatus: "calculated" | "visit_date_required";
             items: components["schemas"]["Deadline"][];
         };
-        /** @enum {string} */
+        /**
+         * @description Public lifecycle status. State transitions are specified in the MVP-1 contract guide.
+         * @enum {string}
+         */
         DocumentStatus: "awaiting_upload" | "queued" | "processing" | "awaiting_confirmation" | "ready" | "rejected" | "failed" | "superseded" | "deletion_pending" | "deleted";
         /** @enum {string} */
         OcrOutcome: "succeeded" | "partial" | "failed";
@@ -967,6 +1009,15 @@ export interface components {
             document: components["schemas"]["Document"];
             checks: components["schemas"]["CheckResult"];
         };
+        OfficialAppointmentLink: {
+            /** @enum {string} */
+            countryCode: "IT";
+            /** Format: uri */
+            url: string;
+            sourceId: components["schemas"]["Uuid"];
+            /** Format: date-time */
+            verifiedAt: string;
+        };
         /** @enum {string} */
         CoverageType: "personal" | "friends" | "family";
         Plan: {
@@ -974,7 +1025,7 @@ export interface components {
             name: string;
             coverageType: components["schemas"]["CoverageType"];
             applicationCredits: number;
-            /** @description Personal 1 */
+            /** @description Personal 1, friends 3, family 4 */
             includedParticipants: number;
             additionalSeatsAllowed: boolean;
             additionalSeatPrice?: components["schemas"]["Money"];
@@ -1072,11 +1123,14 @@ export interface components {
         };
     };
     responses: {
+        /** @description Authentication required or credentials rejected */
         Unauthorized: {
             headers: {
                 [name: string]: unknown;
             };
-            content?: never;
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
         };
         NotFound: {
             headers: {
@@ -1139,6 +1193,15 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "version": "mvp1-test",
+                 *       "title": "Test consent",
+                 *       "body": "Consent copy for synthetic test data.",
+                 *       "effectiveAt": "2026-10-30T09:00:00Z",
+                 *       "accepted": false
+                 *     }
+                 */
                 "application/json": components["schemas"]["Consent"];
             };
         };
@@ -1175,6 +1238,25 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "country": "IT",
+                 *       "visaType": "tourist",
+                 *       "tripStartsOn": "2027-06-10",
+                 *       "tripEndsOn": "2027-06-20",
+                 *       "submissionCityCode": "moscow",
+                 *       "applicantDateOfBirth": "1990-01-01",
+                 *       "employmentStatus": "employed",
+                 *       "accessMode": "organizer_only",
+                 *       "id": "33333333-3333-4333-8333-333333333333",
+                 *       "ownerId": "8b838e01-2ba6-4ef7-a1d3-31cf3be5854c",
+                 *       "status": "draft",
+                 *       "participantCount": 1,
+                 *       "requirementsUpdateRequired": false,
+                 *       "createdAt": "2026-10-30T09:00:00Z",
+                 *       "updatedAt": "2026-10-30T09:00:00Z"
+                 *     }
+                 */
                 "application/json": components["schemas"]["Application"];
             };
         };
@@ -1238,6 +1320,31 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "applicationId": "33333333-3333-4333-8333-333333333333",
+                 *       "rulesetId": "44444444-4444-4444-8444-444444444444",
+                 *       "rulesetVersion": "test-1",
+                 *       "generatedAt": "2026-10-30T09:00:00Z",
+                 *       "progress": {
+                 *         "completed": 0,
+                 *         "total": 1,
+                 *         "percent": 0
+                 *       },
+                 *       "requirementsUpdateRequired": false,
+                 *       "items": [
+                 *         {
+                 *           "id": "66666666-6666-4666-8666-666666666666",
+                 *           "kind": "action",
+                 *           "title": "Review the official appointment instructions",
+                 *           "scope": "application",
+                 *           "status": "todo",
+                 *           "ruleId": "77777777-7777-4777-8777-777777777777",
+                 *           "sourceId": "55555555-5555-4555-8555-555555555555"
+                 *         }
+                 *       ]
+                 *     }
+                 */
                 "application/json": components["schemas"]["Checklist"];
             };
         };
@@ -1265,6 +1372,25 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "id": "11111111-1111-4111-8111-111111111111",
+                 *       "applicationId": "33333333-3333-4333-8333-333333333333",
+                 *       "checklistItemId": "88888888-8888-4888-8888-888888888888",
+                 *       "subject": {
+                 *         "type": "applicant",
+                 *         "id": "99999999-9999-4999-8999-999999999999"
+                 *       },
+                 *       "documentType": "visa_application_form",
+                 *       "contentType": "application/pdf",
+                 *       "sizeBytes": 1741,
+                 *       "status": "queued",
+                 *       "retryCount": 0,
+                 *       "nextPollAfterSeconds": 2,
+                 *       "createdAt": "2026-10-30T09:00:00Z",
+                 *       "updatedAt": "2026-10-30T09:01:00Z"
+                 *     }
+                 */
                 "application/json": components["schemas"]["Document"];
             };
         };
@@ -1310,6 +1436,20 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                /**
+                 * @example {
+                 *       "status": "pending",
+                 *       "stale": false,
+                 *       "disclaimer": "The checks do not predict visa issuance.",
+                 *       "summary": {
+                 *         "critical": 0,
+                 *         "warning": 0,
+                 *         "passed": 0,
+                 *         "notChecked": 0
+                 *       },
+                 *       "items": []
+                 *     }
+                 */
                 "application/json": components["schemas"]["CheckResult"];
             };
         };
@@ -1387,6 +1527,18 @@ export interface components {
         };
         CreateApplication: {
             content: {
+                /**
+                 * @example {
+                 *       "country": "IT",
+                 *       "visaType": "tourist",
+                 *       "tripStartsOn": "2027-06-10",
+                 *       "tripEndsOn": "2027-06-20",
+                 *       "submissionCityCode": "moscow",
+                 *       "applicantDateOfBirth": "1990-01-01",
+                 *       "employmentStatus": "employed",
+                 *       "accessMode": "organizer_only"
+                 *     }
+                 */
                 "application/json": components["schemas"]["CreateApplicationInput"];
             };
         };
@@ -1579,7 +1731,31 @@ export interface operations {
         requestBody: components["requestBodies"]["CreateApplication"];
         responses: {
             201: components["responses"]["Application"];
-            422: components["responses"]["ValidationFailed"];
+            /** @description The trip dates or other application fields are invalid. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "type": "about:blank",
+                     *       "title": "Validation failed",
+                     *       "status": 422,
+                     *       "code": "VALIDATION_FAILED",
+                     *       "requestId": "fixture-application-422",
+                     *       "violations": [
+                     *         {
+                     *           "field": "tripEndsOn",
+                     *           "code": "INVALID_DATE_RANGE",
+                     *           "message": "Trip end must be on or after trip start."
+                     *         }
+                     *       ]
+                     *     }
+                     */
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
         };
     };
     getApplication: {
@@ -1874,7 +2050,15 @@ export interface operations {
         requestBody: components["requestBodies"]["CreateDocumentUpload"];
         responses: {
             201: components["responses"]["DocumentUploadRequest"];
-            409: components["responses"]["Conflict"];
+            /** @description Current consent is required or the upload conflicts with the document state. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["ValidationFailed"];
         };
     };
@@ -2024,6 +2208,38 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["CheckResult"];
+        };
+    };
+    getOfficialAppointmentLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                applicationId: components["parameters"]["ApplicationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Official appointment link from a published source */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "countryCode": "IT",
+                     *       "url": "https://appointments.example.invalid/italy",
+                     *       "sourceId": "55555555-5555-4555-8555-555555555555",
+                     *       "verifiedAt": "2026-10-30T09:00:00Z"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["OfficialAppointmentLink"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     listPlans: {

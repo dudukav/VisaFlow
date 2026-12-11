@@ -2,35 +2,19 @@ import { http, HttpResponse } from 'msw'
 import { setupWorker } from 'msw/browser'
 import { API_BASE } from '../api/client'
 import type { components } from '../api/schema'
+import fixtures from './auth-fixtures.json'
 
 type Schema = components['schemas']
 
-export const mockInitData = 'visaflow-local-fixture'
-
-const user = {
-  id: '8b838e01-2ba6-4ef7-a1d3-31cf3be5854c',
-  telegramDisplayName: 'Тестовый заявитель',
-  hasCurrentConsent: false,
-} satisfies Schema['UserProfile']
-
-const session = {
-  expiresAt: '2099-01-01T00:00:00Z',
-  user,
-} satisfies Schema['AuthSession']
+export const mockInitData = fixtures.request.initData
+const session: Schema['AuthSession'] = fixtures.session
 
 let authenticated = false
 
 function unauthorized() {
-  const problem = {
-    type: 'about:blank',
-    title: 'Unauthorized',
-    status: 401,
-    code: 'UNAUTHORIZED',
-    requestId: 'mock-auth-401',
-  } satisfies Schema['Problem']
-
+  const problem: Schema['Problem'] = fixtures.unauthorized
   return HttpResponse.json(problem, {
-    status: 401,
+    status: problem.status,
     headers: { 'Content-Type': 'application/problem+json' },
   })
 }
@@ -53,9 +37,14 @@ export const worker = setupWorker(
     return HttpResponse.json(session)
   }),
 
+  http.delete(API_BASE + '/auth/session', () => {
+    authenticated = false
+    return new HttpResponse(null, { status: 204 })
+  }),
+
   http.get(API_BASE + '/me', () => {
     if (!authenticated) return unauthorized()
 
-    return HttpResponse.json(user)
+    return HttpResponse.json(session.user)
   }),
 )

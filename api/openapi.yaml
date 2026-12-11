@@ -7,6 +7,7 @@ info:
     Russian residents applying for an Italian tourist visa, while resource URLs remain
     country-neutral. Document processing is asynchronous; checks after field confirmation
     are synchronous. A successful check never guarantees visa issuance.
+    Operations marked x-mvp: true are part of the frozen MVP-1 contract.
 servers:
   - {url: /api/v1, description: Same-origin API}
 security:
@@ -96,7 +97,19 @@ paths:
       requestBody: {$ref: '#/components/requestBodies/CreateApplication'}
       responses:
         '201': {$ref: '#/components/responses/Application'}
-        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '422':
+          description: The trip dates or other application fields are invalid.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/ValidationProblem'}
+              example:
+                type: 'about:blank'
+                title: Validation failed
+                status: 422
+                code: VALIDATION_FAILED
+                requestId: fixture-application-422
+                violations:
+                  - {field: tripEndsOn, code: INVALID_DATE_RANGE, message: Trip end must be on or after trip start.}
   /applications/{applicationId}:
     parameters: [{$ref: '#/components/parameters/ApplicationId'}]
     get:
@@ -259,7 +272,15 @@ paths:
       requestBody: {$ref: '#/components/requestBodies/CreateDocumentUpload'}
       responses:
         '201': {$ref: '#/components/responses/DocumentUploadRequest'}
-        '409': {$ref: '#/components/responses/Conflict'}
+        '409':
+          description: Current consent is required or the upload conflicts with the document state.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+              examples:
+                consentRequired:
+                  summary: Upload requested before accepting current consent
+                  value: {type: 'about:blank', title: Consent required, status: 409, code: CONSENT_REQUIRED, requestId: fixture-consent-409}
         '422': {$ref: '#/components/responses/ValidationFailed'}
   /applications/{applicationId}/documents/{documentId}/upload-completion:
     post:
@@ -341,6 +362,26 @@ paths:
       parameters: [{$ref: '#/components/parameters/ApplicationId'}]
       responses:
         '200': {$ref: '#/components/responses/CheckResult'}
+  /applications/{applicationId}/official-link:
+    get:
+      tags: [Applications]
+      operationId: getOfficialAppointmentLink
+      x-mvp: true
+      description: Returns the verified appointment link for an accessible application.
+      parameters: [{$ref: '#/components/parameters/ApplicationId'}]
+      responses:
+        '200':
+          description: Official appointment link from a published source
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OfficialAppointmentLink'}
+              example:
+                countryCode: IT
+                url: https://appointments.example.invalid/italy
+                sourceId: 55555555-5555-4555-8555-555555555555
+                verifiedAt: '2026-10-30T09:00:00Z'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /plans:
     get:
       tags: [Billing]
@@ -407,10 +448,29 @@ components:
     Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
     IdempotencyKey: {name: Idempotency-Key, in: header, required: true, schema: {type: string, minLength: 16, maxLength: 128}}
   requestBodies:
-    TelegramAuth: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TelegramAuthRequest'}}}}
+    TelegramAuth:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/TelegramAuthRequest'}
+          examples:
+            localMock: {$ref: '#/components/examples/LocalMockAuthRequest'}
     AcceptConsent: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AcceptConsentInput'}}}}
     UpdateNotificationPreferences: {required: true, content: {application/merge-patch+json: {schema: {$ref: '#/components/schemas/UpdateNotificationPreferencesInput'}}}}
-    CreateApplication: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateApplicationInput'}}}}
+    CreateApplication:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CreateApplicationInput'}
+          example:
+            country: IT
+            visaType: tourist
+            tripStartsOn: '2027-06-10'
+            tripEndsOn: '2027-06-20'
+            submissionCityCode: moscow
+            applicantDateOfBirth: '1990-01-01'
+            employmentStatus: employed
+            accessMode: organizer_only
     UpdateApplication: {required: true, content: {application/merge-patch+json: {schema: {$ref: '#/components/schemas/UpdateApplicationInput'}}}}
     UpdateApplicant: {required: true, content: {application/merge-patch+json: {schema: {$ref: '#/components/schemas/UpdateApplicantInput'}}}}
     CreateMember: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CreateMemberInput'}}}}
@@ -422,7 +482,13 @@ components:
     ConfirmExtractedFields: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ConfirmExtractedFieldsInput'}}}}
     ActivateApplication: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ActivateApplicationInput'}}}}
   responses:
-    Unauthorized: {$ref: '#/components/responses/ProblemResponse'}
+    Unauthorized:
+      description: Authentication required or credentials rejected
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+          examples:
+            unauthorized: {$ref: '#/components/examples/UnauthorizedProblem'}
     NotFound: {$ref: '#/components/responses/ProblemResponse'}
     Conflict: {$ref: '#/components/responses/ProblemResponse'}
     Gone: {$ref: '#/components/responses/ProblemResponse'}
@@ -435,32 +501,125 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/AuthSession'}
+          examples:
+            authenticated: {$ref: '#/components/examples/SyntheticAuthSession'}
     UserProfile: {description: Current user, content: {application/json: {schema: {$ref: '#/components/schemas/UserProfile'}}}}
-    Consent: {description: Current consent, content: {application/json: {schema: {$ref: '#/components/schemas/Consent'}}}}
+    Consent:
+      description: Current consent
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Consent'}
+          example:
+            version: mvp1-test
+            title: Test consent
+            body: Consent copy for synthetic test data.
+            effectiveAt: '2026-10-30T09:00:00Z'
+            accepted: false
     ConsentAcceptance: {description: Acceptance, content: {application/json: {schema: {$ref: '#/components/schemas/ConsentAcceptance'}}}}
     NotificationPreferences: {description: Preferences, content: {application/json: {schema: {$ref: '#/components/schemas/NotificationPreferences'}}}}
     ApplicationOptions: {description: Allowed values, content: {application/json: {schema: {$ref: '#/components/schemas/ApplicationOptions'}}}}
-    Application: {description: Application, content: {application/json: {schema: {$ref: '#/components/schemas/Application'}}}}
+    Application:
+      description: Application
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Application'}
+          example:
+            country: IT
+            visaType: tourist
+            tripStartsOn: '2027-06-10'
+            tripEndsOn: '2027-06-20'
+            submissionCityCode: moscow
+            applicantDateOfBirth: '1990-01-01'
+            employmentStatus: employed
+            accessMode: organizer_only
+            id: 33333333-3333-4333-8333-333333333333
+            ownerId: 8b838e01-2ba6-4ef7-a1d3-31cf3be5854c
+            status: draft
+            participantCount: 1
+            requirementsUpdateRequired: false
+            createdAt: '2026-10-30T09:00:00Z'
+            updatedAt: '2026-10-30T09:00:00Z'
     ApplicationPage: {description: Application page, content: {application/json: {schema: {$ref: '#/components/schemas/ApplicationPage'}}}}
     Applicant: {description: Applicant, content: {application/json: {schema: {$ref: '#/components/schemas/Applicant'}}}}
     Member: {description: Member, content: {application/json: {schema: {$ref: '#/components/schemas/Member'}}}}
     MemberList: {description: Members, content: {application/json: {schema: {$ref: '#/components/schemas/MemberList'}}}}
     MemberInvite: {description: Invite, content: {application/json: {schema: {$ref: '#/components/schemas/MemberInvite'}}}}
     ApplicationAccess: {description: Access, content: {application/json: {schema: {$ref: '#/components/schemas/ApplicationAccess'}}}}
-    Checklist: {description: Checklist, content: {application/json: {schema: {$ref: '#/components/schemas/Checklist'}}}}
+    Checklist:
+      description: Checklist
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Checklist'}
+          example:
+            applicationId: 33333333-3333-4333-8333-333333333333
+            rulesetId: 44444444-4444-4444-8444-444444444444
+            rulesetVersion: test-1
+            generatedAt: '2026-10-30T09:00:00Z'
+            progress: {completed: 0, total: 1, percent: 0}
+            requirementsUpdateRequired: false
+            items:
+              - id: 66666666-6666-4666-8666-666666666666
+                kind: action
+                title: Review the official appointment instructions
+                scope: application
+                status: todo
+                ruleId: 77777777-7777-4777-8777-777777777777
+                sourceId: 55555555-5555-4555-8555-555555555555
     UpdateChecklistItemResult: {description: Updated item, content: {application/json: {schema: {$ref: '#/components/schemas/UpdateChecklistItemResult'}}}}
     DeadlineList: {description: Deadlines, content: {application/json: {schema: {$ref: '#/components/schemas/DeadlineList'}}}}
-    Document: {description: Document, content: {application/json: {schema: {$ref: '#/components/schemas/Document'}}}}
+    Document:
+      description: Document
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Document'}
+          example:
+            id: 11111111-1111-4111-8111-111111111111
+            applicationId: 33333333-3333-4333-8333-333333333333
+            checklistItemId: 88888888-8888-4888-8888-888888888888
+            subject: {type: applicant, id: 99999999-9999-4999-8999-999999999999}
+            documentType: visa_application_form
+            contentType: application/pdf
+            sizeBytes: 1741
+            status: queued
+            retryCount: 0
+            nextPollAfterSeconds: 2
+            createdAt: '2026-10-30T09:00:00Z'
+            updatedAt: '2026-10-30T09:01:00Z'
     DocumentList: {description: Documents, content: {application/json: {schema: {$ref: '#/components/schemas/DocumentList'}}}}
     DocumentUploadRequest: {description: Signed upload, content: {application/json: {schema: {$ref: '#/components/schemas/DocumentUploadRequest'}}}}
     ExtractedFieldsDraft: {description: Editable fields, content: {application/json: {schema: {$ref: '#/components/schemas/ExtractedFieldsDraft'}}}}
     DocumentConfirmationResult: {description: Confirmed and checked, content: {application/json: {schema: {$ref: '#/components/schemas/DocumentConfirmationResult'}}}}
-    CheckResult: {description: Checks, content: {application/json: {schema: {$ref: '#/components/schemas/CheckResult'}}}}
+    CheckResult:
+      description: Checks
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/CheckResult'}
+          example:
+            status: pending
+            stale: false
+            disclaimer: The checks do not predict visa issuance.
+            summary: {critical: 0, warning: 0, passed: 0, notChecked: 0}
+            items: []
     PlanList: {description: Plans, content: {application/json: {schema: {$ref: '#/components/schemas/PlanList'}}}}
     EntitlementList: {description: Entitlements, content: {application/json: {schema: {$ref: '#/components/schemas/EntitlementList'}}}}
     ActivationOptions: {description: Alternatives, content: {application/json: {schema: {$ref: '#/components/schemas/ActivationOptions'}}}}
     ActivationResult: {description: Activation state, content: {application/json: {schema: {$ref: '#/components/schemas/ActivationResult'}}}}
     Order: {description: Order, content: {application/json: {schema: {$ref: '#/components/schemas/Order'}}}}
+  examples:
+    LocalMockAuthRequest:
+      summary: Synthetic input for the local mock
+      value: {initData: visaflow-local-fixture}
+    SyntheticAuthSession:
+      summary: Signed in as a synthetic applicant
+      value:
+        expiresAt: '2099-01-01T00:00:00Z'
+        user:
+          id: 8b838e01-2ba6-4ef7-a1d3-31cf3be5854c
+          telegramDisplayName: Тестовый заявитель
+          hasCurrentConsent: false
+    UnauthorizedProblem:
+      summary: Rejected sign-in
+      value: {type: 'about:blank', title: Unauthorized, status: 401, code: UNAUTHORIZED, requestId: mock-auth-401}
   schemas:
     Uuid: {type: string, format: uuid}
     Money:
@@ -544,8 +703,8 @@ components:
     CreateApplicationInput:
       type: object
       additionalProperties: false
-      required: [country, visaType, tripStartsOn, tripEndsOn, submissionCityCode, applicantDateOfBirth, employmentStatus, accessMode]
-      properties:
+      required: &applicationInputRequired [country, visaType, tripStartsOn, tripEndsOn, submissionCityCode, applicantDateOfBirth, employmentStatus, accessMode]
+      properties: &applicationInputProperties
         country: {type: string, enum: [IT]}
         visaType: {type: string, enum: [tourist]}
         tripStartsOn: {type: string, format: date}
@@ -568,7 +727,9 @@ components:
         organizerConsentAttested: {type: boolean}
     Application:
       allOf:
-        - {$ref: '#/components/schemas/CreateApplicationInput'}
+        - type: object
+          required: *applicationInputRequired
+          properties: *applicationInputProperties
         - type: object
           required: [id, ownerId, status, participantCount, requirementsUpdateRequired, createdAt, updatedAt]
           properties:
@@ -627,8 +788,8 @@ components:
     CreateMemberInput:
       type: object
       additionalProperties: false
-      required: [displayName, dateOfBirth, relationship]
-      properties:
+      required: &memberInputRequired [displayName, dateOfBirth, relationship]
+      properties: &memberInputProperties
         displayName: {type: string, minLength: 1, maxLength: 120}
         dateOfBirth: {type: string, format: date}
         relationship: {$ref: '#/components/schemas/Relationship'}
@@ -644,7 +805,9 @@ components:
         identityProfile: {$ref: '#/components/schemas/IdentityProfile'}
     Member:
       allOf:
-        - {$ref: '#/components/schemas/CreateMemberInput'}
+        - type: object
+          required: *memberInputRequired
+          properties: *memberInputProperties
         - type: object
           required: [id, profileStatus, accessStatus, coverageStatus, createdAt, updatedAt]
           properties:
@@ -749,7 +912,10 @@ components:
       properties:
         calculationStatus: {type: string, enum: [calculated, visit_date_required]}
         items: {type: array, items: {$ref: '#/components/schemas/Deadline'}}
-    DocumentStatus: {type: string, enum: [awaiting_upload, queued, processing, awaiting_confirmation, ready, rejected, failed, superseded, deletion_pending, deleted]}
+    DocumentStatus:
+      type: string
+      description: Public lifecycle status. State transitions are specified in the MVP-1 contract guide.
+      enum: [awaiting_upload, queued, processing, awaiting_confirmation, ready, rejected, failed, superseded, deletion_pending, deleted]
     OcrOutcome: {type: string, enum: [succeeded, partial, failed]}
     CreateDocumentUploadInput:
       type: object
@@ -870,6 +1036,14 @@ components:
       properties:
         document: {$ref: '#/components/schemas/Document'}
         checks: {$ref: '#/components/schemas/CheckResult'}
+    OfficialAppointmentLink:
+      type: object
+      required: [countryCode, url, sourceId, verifiedAt]
+      properties:
+        countryCode: {type: string, enum: [IT]}
+        url: {type: string, format: uri, pattern: '^https://'}
+        sourceId: {$ref: '#/components/schemas/Uuid'}
+        verifiedAt: {type: string, format: date-time}
     CoverageType: {type: string, enum: [personal, friends, family]}
     Plan:
       type: object
@@ -879,7 +1053,7 @@ components:
         name: {type: string}
         coverageType: {$ref: '#/components/schemas/CoverageType'}
         applicationCredits: {type: integer, minimum: 1}
-        includedParticipants: {type: integer, minimum: 1, description: Personal 1, friends 3, family 4}
+        includedParticipants: {type: integer, minimum: 1, description: 'Personal 1, friends 3, family 4'}
         additionalSeatsAllowed: {type: boolean}
         additionalSeatPrice: {$ref: '#/components/schemas/Money'}
         price: {$ref: '#/components/schemas/Money'}
