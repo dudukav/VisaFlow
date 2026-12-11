@@ -16,6 +16,20 @@ jobs:
     name: Go API
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: visaflow
+          POSTGRES_PASSWORD: visaflow
+          POSTGRES_DB: visaflow_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U visaflow -d visaflow_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
 
     defaults:
       run:
@@ -54,6 +68,8 @@ jobs:
         run: go vet ./...
 
       - name: Test
+        env:
+          VISAFLOW_TEST_DATABASE_URL: postgres://visaflow:visaflow@127.0.0.1:${{ job.services.postgres.ports[5432] }}/visaflow_test?sslmode=disable
         run: go test ./...
 
       - name: Build
