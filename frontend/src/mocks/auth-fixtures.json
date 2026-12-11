@@ -1,0 +1,20 @@
+{
+  "request": {
+    "initData": "visaflow-local-fixture"
+  },
+  "session": {
+    "expiresAt": "2099-01-01T00:00:00Z",
+    "user": {
+      "id": "8b838e01-2ba6-4ef7-a1d3-31cf3be5854c",
+      "telegramDisplayName": "Тестовый заявитель",
+      "hasCurrentConsent": false
+    }
+  },
+  "unauthorized": {
+    "type": "about:blank",
+    "title": "Unauthorized",
+    "status": 401,
+    "code": "UNAUTHORIZED",
+    "requestId": "mock-auth-401"
+  }
+}
