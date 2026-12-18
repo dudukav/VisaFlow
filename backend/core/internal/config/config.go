@@ -5,6 +5,7 @@ type Config struct {
 	DB        DBConfig
 	RateLimit RateLimitConfig
 	Log       LogConfig
+	Auth      AuthConfig
 }
 
 func Load() (Config, error) {
@@ -17,6 +18,11 @@ func Load() (Config, error) {
 	}
 
 	config.Server, err = LoadServerConfig()
+	if err != nil {
+		return config, err
+	}
+
+	config.Auth, err = loadAuthConfig(config.Server.Address)
 	if err != nil {
 		return config, err
 	}

@@ -8,15 +8,15 @@ import (
 	"visaflow/backend/core/internal/identity"
 )
 
-type userQueries interface {
+type rowQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 type Users struct {
-	queries userQueries
+	queries rowQuerier
 }
 
-func NewUsers(queries userQueries) *Users {
+func NewUsers(queries rowQuerier) *Users {
 	return &Users{queries: queries}
 }
 

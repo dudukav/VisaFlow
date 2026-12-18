@@ -8,11 +8,14 @@ import (
 	"syscall"
 	"time"
 
+	applicationpostgres "visaflow/backend/core/internal/application/postgres"
 	"visaflow/backend/core/internal/config"
+	"visaflow/backend/core/internal/identity"
+	identitypostgres "visaflow/backend/core/internal/identity/postgres"
 	"visaflow/backend/core/internal/platform/httpserver"
 	"visaflow/backend/core/internal/platform/observability"
+	"visaflow/backend/core/internal/platform/postgres"
 	transporthttp "visaflow/backend/core/internal/transport/http"
-	openapi "visaflow/backend/core/internal/transport/http/generated"
 )
 
 func main() {
@@ -35,15 +38,26 @@ func main() {
 }
 
 func run(cfg config.Config, logger *slog.Logger) error {
-	handler := transporthttp.NewRouter(logger, openapi.Unimplemented{})
-	server := httpserver.New(cfg.Server, handler)
-
 	signalContext, stop := signal.NotifyContext(
 		context.Background(),
 		os.Interrupt,
 		syscall.SIGTERM,
 	)
 	defer stop()
+
+	dbContext, cancelDB := context.WithTimeout(signalContext, 5*time.Second)
+	db, err := postgres.Open(dbContext, cfg.DB.URL)
+	cancelDB()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+
+	telegram := identity.NewTelegramVerifier(cfg.Auth.TelegramBotToken, cfg.Auth.LocalFixture)
+	auth := identity.NewAuthService(identitypostgres.NewSessions(db), telegram, time.Now)
+	api := transporthttp.NewAuthHandler(auth, applicationpostgres.NewOwners(db), logger)
+	handler := transporthttp.NewRouter(logger, api, api.SessionMiddleware)
+	server := httpserver.New(cfg.Server, handler)
 
 	serverErrors := make(chan error, 1)
 	go func() {
